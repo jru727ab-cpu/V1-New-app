@@ -13,6 +13,10 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
+## Deploy to Vercel
+
+Import this repository into Vercel and use the default Next.js build settings. The FrameLock workspace needs no provider API keys. The repository's separate login and signup pages require `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` if you intend to use authentication.
+
 ## Credit-safe by design
 
 FrameLock does not call an image or video generation API. Character profile data and the resized reference image are stored in the browser's local storage when you save the lock. The prompt updates locally and can be copied into the generator you choose. Downloaded kits are JSON files that contain your reference image data, so keep them private like the original image. No generation credits are used in FrameLock, and your uploaded image is not sent to a FrameLock server.
