@@ -1,6 +1,6 @@
 'use client';
 
-import { ChangeEvent, useEffect, useMemo, useState } from 'react';
+import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 type LockKey = 'face' | 'hair' | 'wardrobe' | 'voice' | 'accessories';
 type CharacterProfile = {
@@ -11,6 +11,13 @@ type CharacterProfile = {
   voice: string;
   accessories: string;
   image: string;
+};
+type CharacterKit = {
+  format: 'framelock-character-lock';
+  version: 1;
+  profile: CharacterProfile;
+  locks: Record<LockKey, boolean>;
+  shot: { scene: string; location: string; camera: string; spokenLine: string };
 };
 
 const initialProfile: CharacterProfile = {
@@ -39,6 +46,30 @@ const initialLocks: Record<LockKey, boolean> = {
   accessories: true,
 };
 
+function isLockKit(value: unknown): value is CharacterKit {
+  if (!value || typeof value !== 'object') return false;
+  const kit = value as Record<string, unknown>;
+  if (kit.format !== 'framelock-character-lock' || kit.version !== 1) return false;
+  if (!kit.profile || typeof kit.profile !== 'object' || !kit.locks || typeof kit.locks !== 'object') return false;
+  if (!kit.shot || typeof kit.shot !== 'object') return false;
+
+  const profile = kit.profile as Record<string, unknown>;
+  const locks = kit.locks as Record<string, unknown>;
+  const shot = kit.shot as Record<string, unknown>;
+  const profileKeys: (keyof CharacterProfile)[] = ['name', 'appearance', 'hair', 'wardrobe', 'voice', 'accessories', 'image'];
+  const lockKeys: LockKey[] = ['face', 'hair', 'wardrobe', 'voice', 'accessories'];
+  const shotKeys: (keyof CharacterKit['shot'])[] = ['scene', 'location', 'camera', 'spokenLine'];
+  const validImage = profile.image === '' || (
+    typeof profile.image === 'string' &&
+    /^data:image\/(?:jpeg|png|webp);base64,/.test(profile.image)
+  );
+
+  return profileKeys.every((key) => typeof profile[key] === 'string') &&
+    validImage &&
+    lockKeys.every((key) => typeof locks[key] === 'boolean') &&
+    shotKeys.every((key) => typeof shot[key] === 'string');
+}
+
 export default function Home() {
   const [profile, setProfile] = useState(initialProfile);
   const [locks, setLocks] = useState(initialLocks);
@@ -49,14 +80,25 @@ export default function Home() {
   const [promptCopied, setPromptCopied] = useState(false);
   const [notice, setNotice] = useState('');
   const [hydrated, setHydrated] = useState(false);
+  const importInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem('continuity-lock-profile');
       if (saved) {
-        const parsed = JSON.parse(saved) as { profile?: CharacterProfile; locks?: Record<LockKey, boolean> };
+        const parsed = JSON.parse(saved) as {
+          profile?: CharacterProfile;
+          locks?: Record<LockKey, boolean>;
+          shot?: { scene?: string; location?: string; camera?: string; spokenLine?: string };
+        };
         if (parsed.profile) setProfile({ ...initialProfile, ...parsed.profile });
         if (parsed.locks) setLocks({ ...initialLocks, ...parsed.locks });
+        if (parsed.shot) {
+          if (typeof parsed.shot.scene === 'string') setScene(parsed.shot.scene);
+          if (typeof parsed.shot.location === 'string') setLocation(parsed.shot.location);
+          if (typeof parsed.shot.camera === 'string') setCamera(parsed.shot.camera);
+          if (typeof parsed.shot.spokenLine === 'string') setSpokenLine(parsed.shot.spokenLine);
+        }
       }
     } catch {
       setNotice('Could not read the saved character profile. You can still create a new lock.');
@@ -122,11 +164,66 @@ export default function Home() {
 
   function saveLock() {
     try {
-      window.localStorage.setItem('continuity-lock-profile', JSON.stringify({ profile, locks }));
+      window.localStorage.setItem('continuity-lock-profile', JSON.stringify({
+        profile,
+        locks,
+        shot: { scene, location, camera, spokenLine },
+      }));
       setNotice('Character lock saved in this browser. No generation credits used.');
     } catch {
       setNotice('Could not save this profile. The reference image may be too large for browser storage.');
     }
+  }
+
+  function exportKit() {
+    const kit = {
+      format: 'framelock-character-lock',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      profile,
+      locks,
+      shot: { scene, location, camera, spokenLine },
+    };
+    const file = new Blob([JSON.stringify(kit, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    const fileName = profile.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'character';
+    link.href = url;
+    link.download = `${fileName}-framelock-kit.json`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setNotice('Lock kit downloaded with your profile, shot details, and reference image.');
+  }
+
+  async function importKit(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      if (file.size > 12 * 1024 * 1024) throw new Error('This kit is larger than 12 MB. Export a smaller reference image and try again.');
+      const kit: unknown = JSON.parse(await file.text());
+      if (!isLockKit(kit)) throw new Error('This file is not a valid FrameLock kit.');
+      setProfile(kit.profile);
+      setLocks(kit.locks);
+      if (kit.shot) {
+        setScene(kit.shot.scene);
+        setLocation(kit.shot.location);
+        setCamera(kit.shot.camera);
+        setSpokenLine(kit.shot.spokenLine);
+      }
+      try {
+        window.localStorage.setItem('continuity-lock-profile', JSON.stringify({
+          profile: kit.profile,
+          locks: kit.locks,
+          shot: kit.shot,
+        }));
+        setNotice('Lock kit imported and saved on this device. No generator credits used.');
+      } catch {
+        setNotice('Kit imported for this session, but browser storage is full. Export a smaller reference image to save it.');
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not import this kit.');
+    }
+    event.target.value = '';
   }
 
   async function copyPrompt() {
@@ -172,7 +269,12 @@ export default function Home() {
         <div className="workspace-content">
           <div className="page-heading">
             <div><p className="eyebrow">CONSISTENCY WORKSPACE <span className="eyebrow-dot" /></p><h1>Keep your character <em>the same.</em></h1><p className="subheading">Build one identity reference. Carry it into every image-to-video scene.</p></div>
-            <button className="save-button" onClick={saveLock}><Icon name="lock" size={15} /> Save character lock</button>
+            <div className="lock-actions">
+              <input ref={importInput} className="hidden-input" type="file" accept=".json,application/json" onChange={importKit} />
+              <button className="secondary-action" onClick={() => importInput.current?.click()}><Icon name="upload" size={14} /> Import kit</button>
+              <button className="save-button" onClick={exportKit}><Icon name="download" size={14} /> Download kit</button>
+              <button className="save-button" onClick={saveLock}><Icon name="lock" size={14} /> Save here</button>
+            </div>
           </div>
 
           <div className="notice-strip"><span className="notice-icon"><Icon name="spark" size={16} /></span><span><strong>No model calls. No surprise credits.</strong> FrameLock creates a reusable prompt — you choose when and where to generate.</span></div>
@@ -186,7 +288,7 @@ export default function Home() {
                     {profile.image ? <><img src={profile.image} alt="Character reference preview" /><span className="image-overlay"><Icon name="upload" size={16} /> Replace image</span></> : <><span className="upload-symbol"><Icon name="image" size={21} /></span><strong>Drop a reference image here</strong><span>or <u>browse files</u></span><small>JPG, PNG, WEBP · resized privately in your browser</small></>}
                     <input type="file" accept="image/*" onChange={handleImageUpload} />
                   </label>
-                  <div className="reference-notes"><span className="tiny-lock"><Icon name="lock" size={13} /></span><div><strong>One image, one identity</strong><p>Use a clear, well-lit image where the face and outfit are easy to see. Reuse this exact reference in your video tool.</p></div></div>
+                  <div className="reference-notes"><span className="tiny-lock"><Icon name="lock" size={13} /></span><div><strong>One image, one identity</strong><p>Use a clear, well-lit image where the face and outfit are easy to see. Reuse this exact reference in your video tool.</p>{profile.image && <a className="image-download" href={profile.image} download={`${profile.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'character'}-reference.jpg`}><Icon name="download" size={12} /> Download reference image</a>}</div></div>
                 </div>
               </section>
 
@@ -254,6 +356,7 @@ function Icon({ name, size = 17 }: { name: string; size?: number }) {
     help: <><circle cx="12" cy="12" r="9" /><path d="M9.6 9a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2-2.4 4M12 17.5h.01" /></>,
     image: <><rect x="3" y="3" width="18" height="18" rx="3" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="m21 15-5-5L5 21" /></>,
     upload: <><path d="M12 16V4m-4 4 4-4 4 4" /><path d="M20 16.5v3a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19.5v-3" /></>,
+    download: <><path d="M12 4v12m-4-4 4 4 4-4" /><path d="M20 16.5v3a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19.5v-3" /></>,
     check: <path d="m5 12 4 4L19 6" />,
     copy: <><rect x="8" y="8" width="13" height="13" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
     shield: <><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z" /><path d="m9 12 2 2 4-4" /></>,
