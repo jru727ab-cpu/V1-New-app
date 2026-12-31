@@ -2,11 +2,8 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Hybrid Dashboard | Your Personal Command Center',
-  description: 'Unified access to GitHub, Replit, Supabase, Firebase, Stripe, AI tools, and more',
-  icons: {
-    icon: '/favicon.ico',
-  },
+  title: 'FrameLock | Character Continuity Studio',
+  description: 'Create a reusable character identity lock and continuity prompt for image-to-video scenes — without spending generation credits.',
 };
 
 export default function RootLayout({
